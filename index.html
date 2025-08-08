@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Space Invaders (Vanilla JS)</title>
+  <style>
+    :root {
+      --bg: #0b1021;
+      --fg: #e8f1ff;
+      --accent: #4fd1c5;
+      --accent2: #a78bfa;
+      --danger: #f87171;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      background: radial-gradient(ellipse at top, #101737, var(--bg));
+      color: var(--fg);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji";
+      display: grid; place-items: center; padding: 1rem;
+    }
+    .wrap { width: min(92vw, 900px); }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: .75rem; }
+    h1 { font-size: clamp(1.1rem, 1rem + 2vw, 1.6rem); margin: 0; }
+    #hud { font-size: 0.95rem; opacity: .9; }
+    #hud span { display: inline-block; min-width: 6ch; }
+    #gameCanvas {
+      width: 100%; aspect-ratio: 4/3; border: 2px solid rgba(255,255,255,.15); border-radius: 12px;
+      background: repeating-linear-gradient(#0b1021, #0b1021 8px, #0d1330 8px, #0d1330 16px);
+      image-rendering: pixelated; touch-action: none;
+    }
+    .panel { margin-top: .5rem; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .5rem; }
+    .help { font-size: .9rem; opacity: .85; }
+    kbd { background: #11162e; border: 1px solid #263159; padding: .1rem .4rem; border-radius: 6px; box-shadow: inset 0 -1px 0 rgba(255,255,255,.1); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; font-size: .85em; }
+    .controls { display:flex; align-items:center; gap:.5rem; flex-wrap: wrap; justify-content: flex-end; }
+    .controls label { font-size:.85rem; opacity:.9; }
+    input[type="range"] { width: 160px; }
+    #volumeSlider { width: 110px; }
+    button { background: linear-gradient(180deg, var(--accent), #2fb5a9); color: #08221f; border: 0; padding: .55rem 1rem; font-weight: 700; border-radius: 10px; cursor: pointer; box-shadow: 0 6px 20px rgba(79, 209, 197, .35); }
+    button:active { transform: translateY(1px); }
+    button.secondary { background: linear-gradient(180deg, var(--accent2), #7c5df3); color: #130b2f; box-shadow: 0 6px 20px rgba(167, 139, 250, .35); }
+    @media (max-width: 620px) { #hud { font-size: .85rem; } .help { font-size: .8rem; } input[type="range"] { width: 120px; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>👾 Space Invaders (Vanilla JS)</h1>
+      <div id="hud">
+        Score: <span id="score">0</span>
+        &nbsp; Lives: <span id="lives">3</span>
+        &nbsp; Level: <span id="level">1</span>
+        &nbsp; Speed: <span id="speed">1.0×</span>
+      </div>
+    </header>
+
+    <canvas id="gameCanvas" width="800" height="600" aria-label="Space Invaders Game"></canvas>
+
+    <div class="panel">
+      <p class="help">
+        Controls: <kbd>←</kbd>/<kbd>→</kbd> move, <kbd>Space</kbd> shoot, <kbd>↑</kbd>/<kbd>↓</kbd> speed ±, <kbd>Esc</kbd> pause.
+        <span id="mobileHint" hidden>Tap left/right to move • Top to shoot • Pinch to change speed • Tap Pause below.</span>
+      </p>
+      <div class="controls">
+        <label for="speedSlider">Speed</label>
+        <input id="speedSlider" type="range" min="0.5" max="2.5" step="0.1" value="1.0" />
+        <label for="volumeSlider">Vol</label>
+        <input id="volumeSlider" type="range" min="0" max="1" step="0.01" value="1" />
+        <button id="btnMute" title="Toggle sound">🔊 Mute</button>
+        <button id="btnPause" class="secondary" title="Pause/Resume" hidden>Pause</button>
+        <button id="btnStart">Start</button>
+        <button id="btnRestart" class="secondary" hidden>Restart</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ========= Elements
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const livesEl = document.getElementById('lives');
+    const levelEl = document.getElementById('level');
+    const speedEl = document.getElementById('speed');
+    const btnStart = document.getElementById('btnStart');
+    const btnRestart = document.getElementById('btnRestart');
+    const btnPause = document.getElementById('btnPause');
+    const btnMute = document.getElementById('btnMute');
+    const speedSlider = document.getElementById('speedSlider');
+    const volumeSlider = document.getElementById('volumeSlider');
+    const mobileHint = document.getElementById('mobileHint');
+
+    // ========= Constants
+    const W = canvas.width, H = canvas.height;
+    const PLAYER_W = 44, PLAYER_H = 18;
+    const PLAYER_SPEED = 4.2;
+    const BULLET_W = 3, BULLET_H = 10;
+    const BULLET_SPEED = 7.2;
+    const ENEMY_W = 32, ENEMY_H = 22, ENEMY_GAP_X = 16, ENEMY_GAP_Y = 14;
+    const ENEMY_ROWS_START = 4, ENEMY_COLS = 10;
+    const ENEMY_TOP = 70; const ENEMY_DROP = 18;
+    const SHIELD_ROWS = 3, SHIELD_COLS = 7; const SHIELD_CELL = 10; // px
+
+    // ========= State
+    let state = 'idle'; // 'idle' | 'playing' | 'paused' | 'gameover'
+    let keys = { left: false, right: false, shoot: false };
+    let canShoot = true; let shootCooldown = 220; let lastShotAt = 0;
+    let player, enemies, bullets, enemyBullets, shields, score, lives, level, enemyDir, enemySpeedBase, lastTime;
+    let speedScale = 1.0; // controlled by ↑/↓ or slider
+
+    // ========= Audio (WebAudio)
+    let audioCtx; let muted = false; let masterVolume = 1.0; const LS = window.localStorage;
+    function ensureAudio() { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); }
+    function beep(freq = 600, dur = 0.08, type = 'square', vol = 0.2) {
+      try { ensureAudio(); if (muted) return; const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain();
+        osc.type = type; osc.frequency.value = freq; gain.gain.value = vol * masterVolume; osc.connect(gain); gain.connect(audioCtx.destination);
+        const t = audioCtx.currentTime; osc.start(t); gain.gain.setValueAtTime(gain.gain.value, t); gain.gain.exponentialRampToValueAtTime(0.0001, t + dur); osc.stop(t + dur + 0.02);
+      } catch(_) {}
+    }
+    const sfx = { shoot: () => beep(880, 0.07, 'square', 0.15), hit: () => { beep(240, 0.05, 'sawtooth', 0.2); beep(160, 0.06, 'sawtooth', 0.2); }, player: () => beep(120, 0.12, 'triangle', 0.25), start: () => beep(520, 0.1, 'square', 0.18), win: () => { beep(660,0.08); setTimeout(()=>beep(880,0.08),90); }, over: () => { beep(200,0.12,'sine',0.25); setTimeout(()=>beep(120,0.16,'sine',0.25),120); } };
+
+    // ========= Settings (localStorage)
+    function loadSettings() {
+      try {
+        const s = parseFloat(LS.getItem('si_speed')); if (!Number.isNaN(s)) { speedScale = Math.min(2.5, Math.max(0.5, s)); speedSlider.value = speedScale.toFixed(1); }
+        const m = LS.getItem('si_muted'); if (m !== null) muted = m === '1';
+        const v = parseFloat(LS.getItem('si_volume')); if (!Number.isNaN(v)) { masterVolume = Math.min(1, Math.max(0, v)); volumeSlider.value = String(masterVolume); }
+        btnMute.textContent = muted ? '🔇 Unmute' : '🔊 Mute'; updateHUD();
+      } catch(_) {}
+    }
+    function saveSettings() { try { LS.setItem('si_speed', speedScale.toFixed(1)); LS.setItem('si_muted', muted ? '1' : '0'); LS.setItem('si_volume', String(masterVolume)); } catch(_) {} }
+
+    // ========= Init game pieces
+    function reset(levelNum = 1) {
+      score = 0; lives = 3; level = levelNum;
+      spawnPlayer(); spawnEnemies(level); createShields();
+      bullets = []; enemyBullets = []; enemyDir = 1; enemySpeedBase = 0.6 + (level - 1) * 0.15; lastTime = performance.now();
+      updateHUD();
+    }
+    function spawnPlayer() { player = { x: (W - PLAYER_W) / 2, y: H - 60, w: PLAYER_W, h: PLAYER_H, speed: PLAYER_SPEED }; }
+    function spawnEnemies(level) {
+      enemies = []; const rows = ENEMY_ROWS_START + Math.min(3, level - 1); const totalWidth = ENEMY_COLS * ENEMY_W + (ENEMY_COLS - 1) * ENEMY_GAP_X; let startX = (W - totalWidth) / 2;
+      for (let r = 0; r < rows; r++) for (let c = 0; c < ENEMY_COLS; c++) enemies.push({ x: startX + c * (ENEMY_W + ENEMY_GAP_X), y: ENEMY_TOP + r * (ENEMY_H + ENEMY_GAP_Y), w: ENEMY_W, h: ENEMY_H, alive: true });
+    }
+    function createShields() {
+      shields = []; const shieldCount = 4; const spacing = (W - 2 * 60) / (shieldCount - 1);
+      for (let i = 0; i < shieldCount; i++) { const baseX = 60 + i * spacing - (SHIELD_COLS * SHIELD_CELL)/2; const baseY = H - 160;
+        for (let r = 0; r < SHIELD_ROWS; r++) for (let c = 0; c < SHIELD_COLS; c++) { if (r === SHIELD_ROWS - 1 && (c === 0 || c === SHIELD_COLS - 1)) continue; shields.push({ x: baseX + c * SHIELD_CELL, y: baseY + r * SHIELD_CELL, w: SHIELD_CELL, h: SHIELD_CELL, hp: 3 }); }
+      }
+    }
+
+    function updateHUD() { scoreEl.textContent = score; livesEl.textContent = lives; levelEl.textContent = level; speedEl.textContent = `${speedScale.toFixed(1)}×`; }
+
+    // ========= Input
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'ArrowLeft') keys.left = true;
+      if (e.code === 'ArrowRight') keys.right = true;
+      if (e.code === 'Space') { e.preventDefault(); keys.shoot = true; }
+      if (e.code === 'ArrowUp') changeSpeed(1.1);
+      if (e.code === 'ArrowDown') changeSpeed(1/1.1);
+      if (e.code === 'Escape') togglePause();
+      if (e.code === 'KeyM') toggleMute();
+      if (e.code === 'Enter' && (state === 'idle' || state === 'gameover')) startGame();
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'ArrowLeft') keys.left = false;
+      if (e.code === 'ArrowRight') keys.right = false;
+      if (e.code === 'Space') keys.shoot = false;
+    });
+    function changeSpeed(mult) { speedScale = Math.min(2.5, Math.max(0.5, speedScale * mult)); speedSlider.value = speedScale.toFixed(1); updateHUD(); saveSettings(); }
+    speedSlider.addEventListener('input', () => { speedScale = Number(speedSlider.value); updateHUD(); saveSettings(); });
+    volumeSlider.addEventListener('input', () => { masterVolume = Number(volumeSlider.value); saveSettings(); });
+    btnMute.addEventListener('click', toggleMute);
+    function toggleMute() { muted = !muted; btnMute.textContent = muted ? '🔇 Unmute' : '🔊 Mute'; saveSettings(); }
+    btnPause.addEventListener('click', togglePause);
+    function togglePause() { if (state === 'playing') { state = 'paused'; btnPause.textContent = 'Resume'; draw(); } else if (state === 'paused') { state = 'playing'; btnPause.textContent = 'Pause'; lastTime = performance.now(); requestAnimationFrame(loop); } }
+
+    // Mobile support (tap move/shoot; pinch speed)
+    if ('ontouchstart' in window) { mobileHint.hidden = false; let lastDist = null;
+      canvas.addEventListener('touchstart', (ev)=>{ if (ev.touches.length<2) handleTouch(ev); else lastDist = pinchDist(ev); }, { passive: false });
+      canvas.addEventListener('touchmove', (ev)=>{ ev.preventDefault(); if (ev.touches.length >= 2) { const d = pinchDist(ev); if (lastDist) { if (d > lastDist + 4) changeSpeed(1.04); if (d < lastDist - 4) changeSpeed(1/1.04); } lastDist = d; } else { handleTouch(ev); } }, { passive: false });
+      canvas.addEventListener('touchend', () => { keys.left = keys.right = keys.shoot = false; lastDist = null; });
+    }
+    function handleTouch(ev) { const rect = canvas.getBoundingClientRect(); const x = ev.touches[0].clientX - rect.left; const y = ev.touches[0].clientY - rect.top; const cx = rect.width / 2; keys.left = x < cx * 0.6; keys.right = x > cx * 1.4; keys.shoot = y < rect.height * 0.35; }
+    function pinchDist(ev) { const [a,b] = ev.touches; if (!a||!b) return 0; const dx = a.clientX - b.clientX, dy = a.clientY - b.clientY; return Math.hypot(dx,dy); }
+
+    // ========= Loop
+    function loop(now) { const dt = Math.min(32, now - lastTime); lastTime = now; if (state === 'playing') { update(dt); draw(); requestAnimationFrame(loop); } else { draw(); } }
+    function startGame() { ensureAudio(); state = 'playing'; btnStart.hidden = true; btnRestart.hidden = true; btnPause.hidden = false; btnPause.textContent = 'Pause'; reset(1); lastTime = performance.now(); sfx.start(); requestAnimationFrame(loop); }
+    btnStart.addEventListener('click', startGame);
+    btnRestart.addEventListener('click', () => { state = 'playing'; btnRestart.hidden = true; btnPause.hidden = false; btnPause.textContent = 'Pause'; reset(1); lastTime = performance.now(); requestAnimationFrame(loop); });
+
+    // ========= Update
+    function update(dt) {
+      const dtScale = dt * 0.06 * speedScale;
+      if (keys.left) player.x -= player.speed * dtScale; if (keys.right) player.x += player.speed * dtScale; player.x = Math.max(8, Math.min(W - player.w - 8, player.x));
+      if (keys.shoot && canShoot) shoot();
+      for (let b of bullets) b.y -= BULLET_SPEED * dtScale; bullets = bullets.filter(b => b.y + b.h > 0);
+      for (let eb of enemyBullets) eb.y += (BULLET_SPEED - 2) * dtScale; enemyBullets = enemyBullets.filter(eb => eb.y < H + 20);
+      const speed = enemySpeedBase + 0.02 * (ENEMY_ROWS_START * ENEMY_COLS - aliveCount()); let hitEdge = false;
+      for (let e of enemies) if (e.alive) { e.x += speed * enemyDir * dtScale * 3.2; if (e.x < 10 || e.x + e.w > W - 10) hitEdge = true; }
+      if (hitEdge) { enemyDir *= -1; for (let e of enemies) if (e.alive) e.y += ENEMY_DROP; }
+      if (Math.random() < 0.015 + level * 0.003) { const shooters = enemies.filter(e => e.alive); if (shooters.length) { const s = shooters[(Math.random() * shooters.length) | 0]; enemyBullets.push({ x: s.x + s.w/2 - 2, y: s.y + s.h, w: 4, h: 10 }); } }
+      for (let b of bullets) for (let e of enemies) if (e.alive && intersect(b,e)) { e.alive = false; b.dead = true; score += 10; sfx.hit(); }
+      bullets = bullets.filter(b => !b.dead);
+      for (let block of shields) if (block.hp > 0) { for (let b of bullets) if (!b.dead && intersect(b, block)) { b.dead = true; block.hp--; sfx.hit(); } for (let eb of enemyBullets) if (!eb.dead && intersect(eb, block)) { eb.dead = true; block.hp--; } }
+      bullets = bullets.filter(b => !b.dead); enemyBullets = enemyBullets.filter(eb => !eb.dead);
+      for (let eb of enemyBullets) if (intersect(eb, player)) { eb.dead = true; damage(); }
+      enemyBullets = enemyBullets.filter(eb => !eb.dead);
+      for (let e of enemies) if (e.alive && e.y + e.h >= player.y) { gameOver(); return; }
+      if (aliveCount() === 0) { level += 1; updateHUD(); sfx.win(); spawnEnemies(level); canShoot = false; setTimeout(() => canShoot = true, 250); }
+    }
+
+    function aliveCount() { return enemies.reduce((n, e) => n + (e.alive ? 1 : 0), 0); }
+    function damage() { lives -= 1; updateHUD(); sfx.player(); if (lives <= 0) gameOver(); else spawnPlayer(); }
+    function gameOver() { state = 'gameover'; btnRestart.hidden = false; btnPause.hidden = true; sfx.over(); draw(); }
+    function shoot() { const now = performance.now(); if (now - lastShotAt < shootCooldown) return; lastShotAt = now; bullets.push({ x: player.x + player.w/2 - BULLET_W/2, y: player.y - BULLET_H, w: BULLET_W, h: BULLET_H }); canShoot = false; setTimeout(() => canShoot = true, shootCooldown); sfx.shoot(); }
+    function intersect(a,b){return a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y;}
+
+    // ========= Draw
+    function draw(){ ctx.clearRect(0,0,W,H); drawStars(); drawShip(player.x, player.y, player.w, player.h); ctx.fillStyle='#e8f1ff'; for (let b of bullets) ctx.fillRect(b.x,b.y,b.w,b.h); for (let e of enemies) if (e.alive) drawEnemy(e.x,e.y,e.w,e.h); for (let block of shields) if (block.hp>0) drawShieldBlock(block); ctx.fillStyle='#ffb4b4'; for (let eb of enemyBullets) ctx.fillRect(eb.x,eb.y,eb.w,eb.h); if (state==='idle') overlay('Press Enter or Start'); if (state==='paused') overlay('Paused – Press Esc or Resume'); if (state==='gameover') overlay('Game Over – Press Restart'); }
+    function overlay(text){ ctx.fillStyle='rgba(0,0,0,.45)'; ctx.fillRect(0,0,W,H); ctx.fillStyle='#e8f1ff'; ctx.font='28px system-ui, sans-serif'; ctx.textAlign='center'; ctx.fillText(text,W/2,H/2); ctx.textAlign='start'; }
+    function drawShip(x,y,w,h){ ctx.fillStyle='#8be9dc'; ctx.fillRect(x,y+h/3,w,h/3); ctx.fillRect(x+w/3,y,w/3,h); ctx.fillStyle='#3bd1c2'; ctx.fillRect(x+w/2-4,y+h,8,6); }
+    function drawEnemy(x,y,w,h){ ctx.fillStyle='#a78bfa'; ctx.fillRect(x,y,w,h); ctx.clearRect(x+6,y+6,6,6); ctx.clearRect(x+w-12,y+6,6,6); ctx.fillStyle='#7c5df3'; ctx.fillRect(x+4,y+h-5,w-8,3); }
+    function drawShieldBlock(b){ const colors=['#00000000','#88f5a1','#4be37b','#1fb862']; ctx.fillStyle=colors[b.hp]; ctx.fillRect(b.x,b.y,b.w,b.h); ctx.fillStyle='rgba(255,255,255,.08)'; ctx.fillRect(b.x+1,b.y+1,b.w-2,1); }
+    let starT=0; function drawStars(){ starT+=speedScale; ctx.fillStyle='#0a0f24'; ctx.fillRect(0,0,W,H); ctx.fillStyle='rgba(255,255,255,.8)'; for(let i=0;i<80;i++){ const x=(i*97+starT*(i%7+1))%W; const y=(i*53+starT*(i%3+1))%H; ctx.fillRect(x,y,1,1);} }
+
+    // ========= Boot
+    loadSettings(); reset(1); draw();
+  </script>
+</body>
+</html>
